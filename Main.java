@@ -1,212 +1,419 @@
-import java.util.*;
+
+import java.util.Scanner;
 
 class User {
-    private final String name;
-    private final int passwordHash;
-    private int failed = 0;
+    String name;
+    String password;
+    int failed;
+    boolean locked;
 
     User(String name, String password) {
         this.name = name;
-        this.passwordHash = password.hashCode();
-    }
-
-    boolean login(String password) {
-        if (isLocked()) return false;
-        if (password.hashCode() == passwordHash) {
-            failed = 0;
-            return true;
-        }
-        failed++;
-        return false;
-    }
-
-    boolean isLocked() { return failed >= 3; }
-    String getName() { return name; }
-}
-
-class Cipher {
-    private static final String KEY = "secretkey";
-
-    static String encrypt(String text) { return shift(text, 1); }
-    static String decrypt(String text) { return shift(text, -1); }
-
-    private static String shift(String text, int direction) {
-        char[] chars = text.toCharArray();
-        for (int i = 0; i < chars.length; i++) {
-            if (chars[i] < 32 || chars[i] > 126) continue;
-            int k = KEY.charAt(i % KEY.length()) % 95;
-            chars[i] = (char) (32 + (chars[i] - 32 + direction * k + 95) % 95);
-        }
-        return new String(chars);
+        this.password = password;
+        failed = 0;
+        locked = false;
     }
 }
 
 class SharedFile {
-    private final String owner;
-    private String data;
-    private final Set<String> allowed = new HashSet<>();
+    String name;
+    String owner;
+    String content;
+    String[] allowed = new String[100];
+    int allowedCount = 0;
 
-    SharedFile(String owner, String content) {
+    SharedFile(String name, String owner, String content) {
+        this.name = name;
         this.owner = owner;
-        this.data = Cipher.encrypt(content);
-        allowed.add(owner);
+        this.content = encode(content);
+
+        allowed[allowedCount] = owner;
+        allowedCount++;
     }
 
-    boolean isOwner(String user) { return owner.equals(user); }
-    void share(String user) { allowed.add(user); }
-    void update(String content) { data = Cipher.encrypt(content); }
-    String open(String user) {
-        return allowed.contains(user) ? Cipher.decrypt(data) : null;
-    }
-}
+    String encode(String text) {
+        String result = "";
 
-class FileSystem {
-    private final Map<String, User> users = new HashMap<>();
-    private final Map<String, SharedFile> files = new HashMap<>();
-    private final List<String> log = new ArrayList<>();
-    private final Scanner in = new Scanner(System.in);
-    private User current;
-
-    private String ask(String question) {
-        System.out.print(question + ": ");
-        return in.nextLine().trim();
-    }
-
-    private void record(String message) {
-        log.add(message);
-        System.out.println(message);
-    }
-
-    void start() {
-        while (true) {
-            System.out.println("\n========== MENU ==========");
-            System.out.println("1. Register");
-            System.out.println("2. Login");
-            System.out.println("3. Upload");
-            System.out.println("4. Share");
-            System.out.println("5. Open");
-            System.out.println("6. Log");
-            System.out.println("7. Logout");
-            System.out.println("8. Delete");
-            System.out.println("9. Modify");
-            System.out.println("0. Exit");
-            System.out.println("==========================");
-            String choice = ask("Choice");
-            if (choice.equals("0")) return;
-            if (choice.equals("1")) register();
-            else if (choice.equals("2")) login();
-            else if (current == null) System.out.println("Please login first");
-            else if (choice.equals("3")) upload();
-            else if (choice.equals("4")) share();
-            else if (choice.equals("5")) open();
-            else if (choice.equals("6")) log.forEach(System.out::println);
-            else if (choice.equals("7")) current = null;
-            else if (choice.equals("8")) delete();
-            else if (choice.equals("9")) modify();
+        for (int i = 0; i < text.length(); i++) {
+            result += (char)(text.charAt(i) + 3);
         }
+
+        return result;
     }
 
-    private void register() {
-        int count;
-        try {
-            count = Integer.parseInt(ask("Number of users"));
-        } catch (NumberFormatException e) {
-            System.out.println("Enter a valid number");
-            return;
+    String decode(String text) {
+        String result = "";
+
+        for (int i = 0; i < text.length(); i++) {
+            result += (char)(text.charAt(i) - 3);
         }
-        for (int i = 0; i < count; i++) registerOne();
+
+        return result;
     }
 
-    private void registerOne() {
-        String name = ask("Username");
-        User user = new User(name, ask("Password"));
-        if (users.putIfAbsent(name, user) == null) record(name + " registered");
-        else System.out.println("Username taken");
-    }
-
-    private void login() {
-        current = null;
-        User user = users.get(ask("Username"));
-        String password = ask("Password");
-        if (user != null && user.login(password)) {
-            current = user;
-            record(user.getName() + " logged in");
-        } else if (user != null && user.isLocked()) {
-            record(user.getName() + " is locked");
-        } else {
-            record("Login failed");
+    boolean hasAccess(String username) {
+        for (int i = 0; i < allowedCount; i++) {
+            if (allowed[i].equals(username)) {
+                return true;
+            }
         }
-    }
 
-    private void upload() {
-        int count;
-        try {
-            count = Integer.parseInt(ask("Number of files"));
-        } catch (NumberFormatException e) {
-            System.out.println("Enter a valid number");
-            return;
-        }
-        for (int i = 0; i < count; i++) uploadOne();
-    }
-
-    private void uploadOne() {
-        String name = ask("File name");
-        if (files.containsKey(name)) {
-            System.out.println("File already exists");
-            return;
-        }
-        files.put(name, new SharedFile(current.getName(), ask("Content")));
-        record(current.getName() + " uploaded " + name);
-    }
-
-    private void share() {
-        String name = ask("File name");
-        String other = ask("Share with");
-        SharedFile file = files.get(name);
-        if (file != null && file.isOwner(current.getName()) && users.containsKey(other)) {
-            file.share(other);
-            record(name + " shared with " + other);
-        } else {
-            record("Share denied for " + current.getName());
-        }
-    }
-
-    private void open() {
-        String name = ask("File name");
-        SharedFile file = files.get(name);
-        String content = file == null ? null : file.open(current.getName());
-        if (content == null) record("Access denied for " + current.getName());
-        else {
-            record(current.getName() + " opened " + name);
-            System.out.println("Content: " + content);
-        }
-    }
-
-    private void delete() {
-        String name = ask("File name");
-        SharedFile file = files.get(name);
-        if (file != null && file.isOwner(current.getName())) {
-            files.remove(name);
-            record(current.getName() + " deleted " + name);
-        } else {
-            record("Delete denied for " + current.getName());
-        }
-    }
-
-    private void modify() {
-        String name = ask("File name");
-        SharedFile file = files.get(name);
-        if (file != null && file.isOwner(current.getName())) {
-            file.update(ask("New content"));
-            record(current.getName() + " modified " + name);
-        } else {
-            record("Modify denied for " + current.getName());
-        }
+        return false;
     }
 }
 
 public class Main {
+    static Scanner sc = new Scanner(System.in);
+
+    static User[] users = new User[100];
+    static SharedFile[] files = new SharedFile[100];
+    static String[] logs = new String[500];
+
+    static int userCount = 0;
+    static int fileCount = 0;
+    static int logCount = 0;
+
+    static User current = null;
+
+    static void addLog(String message) {
+        if (logCount < logs.length) {
+            logs[logCount] = message;
+            logCount++;
+        }
+    }
+
+    static int findUser(String name) {
+        for (int i = 0; i < userCount; i++) {
+            if (users[i].name.equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static int findFile(String name) {
+        for (int i = 0; i < fileCount; i++) {
+            if (files[i].name.equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static void register() {
+        System.out.print("Enter username: ");
+        String name = sc.nextLine();
+
+        if (findUser(name) != -1) {
+            System.out.println("Username already exists!");
+            return;
+        }
+
+        System.out.print("Enter password: ");
+        String password = sc.nextLine();
+
+        if (userCount < users.length) {
+            users[userCount] = new User(name, password);
+            userCount++;
+
+            addLog(name + " registered");
+            System.out.println("Registration successful!");
+        } else {
+            System.out.println("User limit reached!");
+        }
+    }
+
+    static void login() {
+        System.out.print("Enter username: ");
+        String name = sc.nextLine();
+
+        int index = findUser(name);
+
+        if (index == -1) {
+            System.out.println("User not found!");
+            addLog("Failed login: " + name);
+            return;
+        }
+
+        User u = users[index];
+
+        if (u.locked) {
+            System.out.println("Account is locked!");
+            return;
+        }
+
+        System.out.print("Enter password: ");
+        String password = sc.nextLine();
+
+        if (u.password.equals(password)) {
+            u.failed = 0;
+            current = u;
+
+            System.out.println("Login successful!");
+            addLog(name + " logged in");
+        } else {
+            u.failed++;
+
+            System.out.println("Incorrect password!");
+
+            addLog("Failed login: " + name);
+
+            if (u.failed >= 3) {
+                u.locked = true;
+                System.out.println("Account locked after 3 failed attempts!");
+            } else {
+                System.out.println("Attempts left: " + (3 - u.failed));
+            }
+        }
+    }
+
+    static void upload() {
+        System.out.print("Enter file name: ");
+        String name = sc.nextLine();
+
+        if (findFile(name) != -1) {
+            System.out.println("File already exists!");
+            return;
+        }
+
+        System.out.print("Enter file content: ");
+        String content = sc.nextLine();
+
+        if (fileCount < files.length) {
+            files[fileCount] = new SharedFile(name, current.name, content);
+            fileCount++;
+
+            addLog(current.name + " uploaded " + name);
+            System.out.println("File uploaded successfully!");
+        } else {
+            System.out.println("File storage limit reached!");
+        }
+    }
+
+    static void share() {
+        System.out.print("Enter file name: ");
+        String name = sc.nextLine();
+
+        int index = findFile(name);
+
+        if (index == -1) {
+            System.out.println("File not found!");
+            return;
+        }
+
+        SharedFile f = files[index];
+
+        if (!f.owner.equals(current.name)) {
+            System.out.println("Only the owner can share this file!");
+            return;
+        }
+
+        System.out.print("Enter username to share with: ");
+        String username = sc.nextLine();
+
+        if (findUser(username) == -1) {
+            System.out.println("User does not exist!");
+            return;
+        }
+
+        if (f.hasAccess(username)) {
+            System.out.println("User already has access!");
+            return;
+        }
+
+        if (f.allowedCount < f.allowed.length) {
+            f.allowed[f.allowedCount] = username;
+            f.allowedCount++;
+
+            addLog(current.name + " shared " + name + " with " + username);
+            System.out.println("File shared successfully!");
+        } else {
+            System.out.println("Sharing limit reached!");
+        }
+    }
+
+    static void openFile() {
+        System.out.print("Enter file name: ");
+        String name = sc.nextLine();
+
+        int index = findFile(name);
+
+        if (index == -1) {
+            System.out.println("File not found!");
+            return;
+        }
+
+        SharedFile f = files[index];
+
+        if (f.hasAccess(current.name)) {
+            System.out.println("File Content:");
+            System.out.println(f.decode(f.content));
+
+            addLog(current.name + " opened " + name);
+        } else {
+            System.out.println("Access denied!");
+            addLog(current.name + " tried unauthorized access to " + name);
+        }
+    }
+
+    static void showLogs() {
+        System.out.println("\n--- ACTIVITY LOG ---");
+
+        for (int i = 0; i < logCount; i++) {
+            System.out.println(logs[i]);
+        }
+    }
+
+    static void modifyFile() {
+        System.out.print("Enter file name: ");
+        String name = sc.nextLine();
+
+        int index = findFile(name);
+
+        if (index == -1) {
+            System.out.println("File not found!");
+            return;
+        }
+
+        SharedFile f = files[index];
+
+        if (!f.owner.equals(current.name)) {
+            System.out.println("Only the owner can modify this file!");
+            return;
+        }
+
+        System.out.print("Enter new content: ");
+        String content = sc.nextLine();
+
+        f.content = f.encode(content);
+
+        addLog(current.name + " modified " + name);
+        System.out.println("File modified successfully!");
+    }
+
+    static void deleteFile() {
+        System.out.print("Enter file name: ");
+        String name = sc.nextLine();
+
+        int index = findFile(name);
+
+        if (index == -1) {
+            System.out.println("File not found!");
+            return;
+        }
+
+        SharedFile f = files[index];
+
+        if (!f.owner.equals(current.name)) {
+            System.out.println("Only the owner can delete this file!");
+            return;
+        }
+
+        for (int i = index; i < fileCount - 1; i++) {
+            files[i] = files[i + 1];
+        }
+
+        files[fileCount - 1] = null;
+        fileCount--;
+
+        addLog(current.name + " deleted " + name);
+        System.out.println("File deleted successfully!");
+    }
+
     public static void main(String[] args) {
-        new FileSystem().start();
+
+        int choice;
+
+        do {
+            System.out.println("\n===== SECURE FILE SHARING SYSTEM =====");
+            System.out.println("1. Register");
+            System.out.println("2. Login");
+            System.out.println("3. Upload File");
+            System.out.println("4. Share File");
+            System.out.println("5. Open File");
+            System.out.println("6. Activity Log");
+            System.out.println("7. Logout");
+            System.out.println("8. Delete File");
+            System.out.println("9. Modify File");
+            System.out.println("0. Exit");
+
+            System.out.print("Enter your choice: ");
+            choice = sc.nextInt();
+            sc.nextLine();
+
+            switch (choice) {
+
+                case 1:
+                    register();
+                    break;
+
+                case 2:
+                    if (current == null) {
+                        login();
+                    } else {
+                        System.out.println("Already logged in!");
+                    }
+                    break;
+
+                case 3:
+                    if (current != null)
+                        upload();
+                    else
+                        System.out.println("Please login first!");
+                    break;
+
+                case 4:
+                    if (current != null)
+                        share();
+                    else
+                        System.out.println("Please login first!");
+                    break;
+
+                case 5:
+                    if (current != null)
+                        openFile();
+                    else
+                        System.out.println("Please login first!");
+                    break;
+
+                case 6:
+                    showLogs();
+                    break;
+
+                case 7:
+                    if (current != null) {
+                        addLog(current.name + " logged out");
+                        System.out.println("Logged out successfully!");
+                        current = null;
+                    } else {
+                        System.out.println("No user is logged in!");
+                    }
+                    break;
+
+                case 8:
+                    if (current != null)
+                        deleteFile();
+                    else
+                        System.out.println("Please login first!");
+                    break;
+
+                case 9:
+                    if (current != null)
+                        modifyFile();
+                    else
+                        System.out.println("Please login first!");
+                    break;
+
+                case 0:
+                    System.out.println("Thank you for using the system!");
+                    break;
+
+                default:
+                    System.out.println("Invalid choice!");
+            }
+
+        } while (choice != 0);
+
+        sc.close();
     }
 }
